@@ -266,6 +266,14 @@ function createOverlay(state)
 				<span></span>
 				<span></span>
 			</div>
+			<div class="photo-water-impact" aria-hidden="true">
+				<span></span>
+				<span></span>
+				<span></span>
+				<span></span>
+				<span></span>
+				<span></span>
+			</div>
 			${BUTTONS.map((button, index) => `
 				<button class="photo-hit photo-button-hit" type="button" data-index="${index}" aria-label="${button.name}" style="left:${button.hitX}px;top:${button.hitY}px;width:${button.hitW}px;height:${button.hitH}px"></button>
 				<div class="photo-value" data-value-index="${index}" style="left:${button.textX}px;top:${button.textY}px">${formatValue(button, state.values[index])}</div>
@@ -277,6 +285,7 @@ function createOverlay(state)
 	document.body.appendChild(host);
 	state.wind = host.querySelector(".photo-wind");
 	state.heatwave = host.querySelector(".photo-heatwave");
+	state.waterImpact = host.querySelector(".photo-water-impact");
 
 	for (const node of host.querySelectorAll("[data-value-index]"))
 		state.valueNodes.set(Number(node.dataset.valueIndex), node);
@@ -489,6 +498,7 @@ function tickWaterDropLoop(state, time)
 
 	if (loop.frame >= WATER_DROP_END_FRAME)
 	{
+		triggerWaterImpact(state);
 		water.animationFrame = 0;
 		loop.frame = 0;
 
@@ -503,6 +513,16 @@ function tickWaterDropLoop(state, time)
 
 	water.animationFrame = clamp(Math.round(loop.frame), 0, WATER_DROP_END_FRAME);
 	loop.rafId = requestAnimationFrame(nextTime => tickWaterDropLoop(state, nextTime));
+}
+
+function triggerWaterImpact(state)
+{
+	if (!state.waterImpact)
+		return;
+
+	state.waterImpact.classList.remove("is-active");
+	void state.waterImpact.offsetWidth;
+	state.waterImpact.classList.add("is-active");
 }
 
 function resumeWaterDropLoop(state)
@@ -833,8 +853,8 @@ function updateHeatEffect(state, isHeating, distance)
 
 	const power = isHeating ? clamp(distance, 0, 1) : 0;
 
-	state.heatwave.style.opacity = String(clamp(power * 1.36, 0, 1));
-	state.heatwave.style.setProperty("--heat-scale", String(0.86 + power * 0.48));
+	state.heatwave.style.opacity = String(clamp(power * 1.42, 0, 1));
+	state.heatwave.style.setProperty("--heat-scale", String(0.9 + power * 0.54));
 	state.heatwave.classList.toggle("is-active", power > 0.04);
 }
 
@@ -1031,11 +1051,11 @@ function injectStyles()
 			width: 72px;
 			height: 180px;
 			border-radius: 50%;
-			border-left: 4px solid rgba(255, 84, 45, 0.45);
-			border-right: 4px solid rgba(255, 150, 80, 0.2);
+			border-left: 4px solid rgba(255, 72, 36, 0.48);
+			border-right: 4px solid rgba(255, 174, 88, 0.26);
 			filter: blur(1px);
 			transform: scale(var(--heat-scale)) skewX(-7deg);
-			animation: photo-heat-waver 1.9s ease-in-out infinite;
+			animation: photo-heat-waver 1.55s ease-in-out infinite;
 			animation-play-state: paused;
 		}
 
@@ -1061,6 +1081,98 @@ function injectStyles()
 			transform: scale(calc(var(--heat-scale) * 0.78)) skewX(-4deg);
 		}
 
+		.photo-water-impact {
+			position: absolute;
+			left: 572px;
+			top: 818px;
+			width: 96px;
+			height: 32px;
+			z-index: 3;
+			opacity: 0;
+			pointer-events: none;
+		}
+
+		.photo-water-impact span {
+			position: absolute;
+			left: 50%;
+			top: 50%;
+			width: 5px;
+			height: 5px;
+			border-radius: 50%;
+			background: rgba(156, 226, 255, 0.6);
+			box-shadow: 0 0 4px rgba(180, 235, 255, 0.28);
+			transform: translate(-50%, -50%) scale(0.6);
+			filter: blur(0.15px);
+		}
+
+		.photo-water-impact span:nth-child(2) {
+			width: 4px;
+			height: 4px;
+			animation-delay: 0.02s;
+		}
+
+		.photo-water-impact span:nth-child(3) {
+			width: 3px;
+			height: 3px;
+			animation-delay: 0.04s;
+		}
+
+		.photo-water-impact span:nth-child(4) {
+			width: 4px;
+			height: 4px;
+			animation-delay: 0.01s;
+		}
+
+		.photo-water-impact span:nth-child(5) {
+			width: 3px;
+			height: 3px;
+			animation-delay: 0.05s;
+		}
+
+		.photo-water-impact span:nth-child(6) {
+			width: 4px;
+			height: 4px;
+			animation-delay: 0.03s;
+		}
+
+		.photo-water-impact.is-active {
+			opacity: 1;
+		}
+
+		.photo-water-impact.is-active span {
+			animation: photo-water-splash 0.32s ease-out forwards;
+		}
+
+		.photo-water-impact.is-active span:nth-child(1) {
+			--splash-x: -18px;
+			--splash-y: -8px;
+		}
+
+		.photo-water-impact.is-active span:nth-child(2) {
+			--splash-x: -9px;
+			--splash-y: -13px;
+		}
+
+		.photo-water-impact.is-active span:nth-child(3) {
+			--splash-x: 2px;
+			--splash-y: -10px;
+		}
+
+		.photo-water-impact.is-active span:nth-child(4) {
+			--splash-x: 12px;
+			--splash-y: -12px;
+		}
+
+		.photo-water-impact.is-active span:nth-child(5) {
+			--splash-x: 21px;
+			--splash-y: -6px;
+		}
+
+		.photo-water-impact.is-active span:nth-child(6) {
+			--splash-x: 5px;
+			--splash-y: 3px;
+		}
+
 		@keyframes photo-wind-run {
 			0% {
 				opacity: 0;
@@ -1077,12 +1189,26 @@ function injectStyles()
 
 		@keyframes photo-heat-waver {
 			0%, 100% {
-				opacity: 0.34;
+				opacity: 0.36;
 				transform: translateY(8px) scale(var(--heat-scale)) skewX(-7deg);
 			}
 			50% {
-				opacity: 0.86;
-				transform: translateY(-8px) scale(calc(var(--heat-scale) * 1.04)) skewX(7deg);
+				opacity: 0.84;
+				transform: translateY(-9px) scale(calc(var(--heat-scale) * 1.05)) skewX(7deg);
+			}
+		}
+
+		@keyframes photo-water-splash {
+			0% {
+				opacity: 0.62;
+				transform: translate(-50%, -50%) scale(0.55);
+			}
+			55% {
+				opacity: 0.42;
+			}
+			100% {
+				opacity: 0;
+				transform: translate(calc(-50% + var(--splash-x)), calc(-50% + var(--splash-y))) scale(0.18);
 			}
 		}
 	`;
