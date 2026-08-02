@@ -450,6 +450,7 @@ function startWaterDropLoop(state, fps, delayMs)
 			timeoutId: 0,
 			isWaiting: false
 		};
+		water.isVisible = true;
 		water.animationFrame = 0;
 		state.waterDropLoop.rafId = requestAnimationFrame(time => tickWaterDropLoop(state, time));
 		return;
@@ -494,6 +495,7 @@ function tickWaterDropLoop(state, time)
 		if (loop.delayMs > 0)
 		{
 			loop.isWaiting = true;
+			water.isVisible = false;
 			loop.timeoutId = setTimeout(() => resumeWaterDropLoop(state), loop.delayMs);
 			return;
 		}
@@ -515,6 +517,7 @@ function resumeWaterDropLoop(state)
 	loop.timeoutId = 0;
 	loop.frame = 0;
 	loop.lastTime = performance.now();
+	water.isVisible = true;
 	water.animationFrame = 0;
 	loop.rafId = requestAnimationFrame(time => tickWaterDropLoop(state, time));
 }
