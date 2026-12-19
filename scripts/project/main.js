@@ -105,7 +105,7 @@ const BUTTONS = [
 		iconUid: 37,
 		cardUid: 32,
 		skalaFrame: 5,
-		defaultValue: 6.75,
+		defaultValue: 6.8,
 		min: 4.5,
 		max: 9,
 		step: 0.1,
@@ -168,6 +168,33 @@ const PHOTOSYNTHESIS_SCORE_POINTS = {
 	mineral: [[0, 0.15], [30, 0.35], [59, 0.9], [60, 1], [80, 1], [90, 0.7], [100, 0.5]],
 	ph: [[4.5, 0.2], [5.5, 0.35], [5.9, 0.8], [6, 1], [7, 1], [7.5, 0.93], [8, 0.65], [9, 0.2]]
 };
+
+// Colour boundaries in the AltSkala artwork, between the knob's travel limits.
+// Each curve's second point ends the low band. Its plateau spans the green band.
+const BAR_STOPS = [BAR.left, 740, 925, 1110, BAR.right];
+const VALUE_STOPS = {};
+for (const { id, min, max } of BUTTONS)
+{
+	const points = PHOTOSYNTHESIS_SCORE_POINTS[id];
+	const optimum = points.filter(([, score]) => score === 1).map(([value]) => value);
+	VALUE_STOPS[id] = [min, points[1][0], ...optimum, max];
+}
+
+// Use the same piecewise scale for touch input and knob placement.
+function mapScale(value, from, to)
+{
+	if (value <= from[0])
+		return to[0];
+	for (let i = 1; i < from.length; i++)
+	{
+		if (value <= from[i])
+		{
+			const t = (value - from[i - 1]) / (from[i] - from[i - 1]);
+			return to[i - 1] + t * (to[i] - to[i - 1]);
+		}
+	}
+	return to[to.length - 1];
+}
 
 runOnStartup(runtime =>
 {
@@ -298,26 +325,43 @@ function createOverlay(state)
 	for (const node of host.querySelectorAll("[data-value-index]"))
 		state.valueNodes.set(Number(node.dataset.valueIndex), node);
 
+	const bar = host.querySelector(".photo-bar-hit");
+	let dragPointer = null;
 	for (const hit of host.querySelectorAll(".photo-button-hit"))
 	{
 		hit.addEventListener("pointerdown", event =>
 		{
+			if (dragPointer !== null || !event.isPrimary || event.button !== 0)
+				return;
 			event.preventDefault();
 			selectButton(state, Number(hit.dataset.index));
 		});
 	}
 
-	host.querySelector(".photo-bar-hit").addEventListener("pointerdown", event =>
+	bar.addEventListener("pointerdown", event =>
 	{
+		if (dragPointer !== null || !event.isPrimary || event.button !== 0)
+			return;
 		event.preventDefault();
+		bar.setPointerCapture(event.pointerId);
+		dragPointer = event.pointerId;
 		applyBarPointer(state, event);
 	});
 
-	host.querySelector(".photo-bar-hit").addEventListener("pointermove", event =>
+	bar.addEventListener("pointermove", event =>
 	{
-		if (event.buttons)
+		if (dragPointer === event.pointerId)
 			applyBarPointer(state, event);
 	});
+
+	function endDrag(event)
+	{
+		if (dragPointer === event.pointerId)
+			dragPointer = null;
+	}
+	bar.addEventListener("pointerup", endDrag);
+	bar.addEventListener("pointercancel", endDrag);
+	bar.addEventListener("lostpointercapture", endDrag);
 
 	state.resizeOverlay = () => updateOverlayScale(host);
 	window.addEventListener("resize", state.resizeOverlay, { passive: true });
@@ -340,9 +384,8 @@ function applyBarPointer(state, event)
 	const rect = stage.getBoundingClientRect();
 	const scale = rect.width / GAME_WIDTH;
 	const x = (event.clientX - rect.left) / scale;
-	const ratio = clamp((x - BAR.left) / (BAR.right - BAR.left), 0, 1);
 	const button = BUTTONS[state.activeIndex];
-	const raw = button.min + ratio * (button.max - button.min);
+	const raw = mapScale(x, BAR_STOPS, VALUE_STOPS[button.id]);
 
 	state.values[state.activeIndex] = snapValue(raw, button.step);
 	updateAll(state);
@@ -373,10 +416,9 @@ function updateAll(state)
 	}
 
 	const active = BUTTONS[state.activeIndex];
-	const ratio = clamp((state.values[state.activeIndex] - active.min) / (active.max - active.min), 0, 1);
 
 	if (state.knob)
-		state.knob.x = BAR.left + ratio * (BAR.right - BAR.left);
+		state.knob.x = mapScale(state.values[state.activeIndex], VALUE_STOPS[active.id], BAR_STOPS);
 
 	if (state.background)
 		state.background.animationFrame = clamp(Math.round(state.values[0]), 0, 100);
@@ -792,8 +834,8 @@ function updateHeatEffect(state, isHeating, distance)
 
 function getSegmentColor(button, value)
 {
-	const ratio = clamp((value - button.min) / (button.max - button.min), 0, 1);
-	const segment = Math.min(3, Math.floor(ratio * 4));
+	const [, lowEnd, optimumStart, optimumEnd] = VALUE_STOPS[button.id];
+	const segment = value <= lowEnd ? 0 : value < optimumStart ? 1 : value <= optimumEnd ? 2 : 3;
 	return SEGMENT_COLORS[segment];
 }
 
@@ -828,7 +870,7 @@ function snapValue(value, step)
 	if (!step)
 		return value;
 
-	return Math.round(value / step) * step;
+	return step === 0.1 ? Math.round(value * 10) / 10 : Math.round(value / step) * step;
 }
 
 function getObjectFirstInstance(runtime, objectName)
