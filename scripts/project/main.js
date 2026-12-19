@@ -148,8 +148,9 @@ const WATER_DROP_MID_DELAY_MS = 300;
 const WATER_DROP_END_FRAME = 69;
 const FAUCET_MAX_FRAME = 31;
 const FAUCET_TINT = [0.62, 0.58, 0.56];
-const PHOTOSYNTHESIS_INDICATOR_TOP = 253;
-const PHOTOSYNTHESIS_INDICATOR_BOTTOM = 757;
+// Centres of the top green and bottom red bands on the supplied scale.
+const PHOTOSYNTHESIS_INDICATOR_TOP = 285;
+const PHOTOSYNTHESIS_INDICATOR_BOTTOM = 727;
 const CO2_ZONES = [
 	{ min: 0, max: 300, startFrame: 0, endFrame: 120, minFps: 12, maxFps: 18 },
 	{ min: 300, max: 540, startFrame: 120, endFrame: 160, minFps: 12, maxFps: 18 },
@@ -157,13 +158,15 @@ const CO2_ZONES = [
 	{ min: 660, max: 900, startFrame: 120, endFrame: 160, minFps: 24, maxFps: 48 },
 	{ min: 900, max: 1200, startFrame: 160, endFrame: 240, minFps: 30, maxFps: 62 }
 ];
+// The supplied scale table defines optimum intervals, rather than a single
+// optimum point. The lowest score still determines the relative rate.
 const PHOTOSYNTHESIS_SCORE_POINTS = {
-	light: [[0, 0.15], [30, 0.35], [60, 0.65], [75, 1], [100, 0.35]],
-	temperature: [[0, 0.15], [10, 0.35], [21, 0.65], [22, 1], [28, 1], [45, 0.35]],
-	water: [[0, 0.15], [30, 0.35], [60, 0.65], [75, 1], [100, 0.35]],
-	co2: [[0, 0.15], [360, 0.35], [720, 0.8], [900, 1], [1200, 0.35]],
-	mineral: [[0, 0.15], [30, 0.35], [60, 0.65], [75, 1], [100, 0.35]],
-	ph: [[4.5, 0.2], [5.5, 0.35], [5.9, 0.65], [6.5, 1], [7, 1], [9, 0.35]]
+	light: [[0, 0], [30, 0.35], [60, 0.8], [70, 1], [80, 1], [100, 0.9]],
+	temperature: [[0, 0.1], [10, 0.35], [21, 0.8], [22, 1], [28, 1], [32, 0.9], [35, 0.7], [45, 0.35]],
+	water: [[0, 0], [30, 0.35], [49, 0.9], [50, 1], [70, 1], [75, 0.9], [85, 0.7], [100, 0.5]],
+	co2: [[0, 0], [300, 0.2], [550, 0.85], [600, 1], [800, 1], [1200, 0.95]],
+	mineral: [[0, 0.15], [30, 0.35], [59, 0.9], [60, 1], [80, 1], [90, 0.7], [100, 0.5]],
+	ph: [[4.5, 0.2], [5.5, 0.35], [5.9, 0.8], [6, 1], [7, 1], [7.5, 0.93], [8, 0.65], [9, 0.2]]
 };
 
 runOnStartup(runtime =>
@@ -190,9 +193,10 @@ function createPhotosynthesisControls(runtime)
 		co2Loop: null,
 		waterDropLoop: null,
 		waterBaseSize: null,
-		o2Loop: null,
-		o2IntroActive: true,
-		photosynthesisRate: 0
+		oxygenFrame: 0,
+		photosynthesisRate: null,
+		targetRate: 0,
+		lastTime: performance.now()
 	};
 
 	for (const button of BUTTONS)
@@ -225,8 +229,8 @@ function createPhotosynthesisControls(runtime)
 
 	createOverlay(state);
 	selectButton(state, 0);
-	updateAll(state);
 	window.photosynthesisState = state;
+	state.rafId = requestAnimationFrame(time => tickPhotosynthesis(state, time));
 }
 
 function removePhotosynthesisControls()
@@ -240,8 +244,12 @@ function removePhotosynthesisControls()
 	if (window.photosynthesisState?.waterDropLoop?.timeoutId)
 		clearTimeout(window.photosynthesisState.waterDropLoop.timeoutId);
 
-	if (window.photosynthesisState?.o2Loop?.rafId)
-		cancelAnimationFrame(window.photosynthesisState.o2Loop.rafId);
+	if (window.photosynthesisState)
+	{
+		cancelAnimationFrame(window.photosynthesisState.rafId);
+		window.removeEventListener("resize", window.photosynthesisState.resizeOverlay);
+		window.photosynthesisState = null;
+	}
 
 	document.getElementById("photosynthesis-control-host")?.remove();
 }
@@ -311,7 +319,8 @@ function createOverlay(state)
 			applyBarPointer(state, event);
 	});
 
-	window.addEventListener("resize", () => updateOverlayScale(host), { passive: true });
+	state.resizeOverlay = () => updateOverlayScale(host);
+	window.addEventListener("resize", state.resizeOverlay, { passive: true });
 	updateOverlayScale(host);
 }
 
@@ -657,17 +666,55 @@ function updatePhotosynthesisSpeed(state)
 	const scores = BUTTONS.map((button, index) =>
 		scoreFromPoints(state.values[index], PHOTOSYNTHESIS_SCORE_POINTS[button.id])
 	);
-	const rate = clamp(Math.min(...scores), 0, 1);
+	state.targetRate = clamp(Math.min(...scores), 0, 1);
+	if (state.photosynthesisRate === null)
+	{
+		state.photosynthesisRate = state.targetRate;
+		drawPhotosynthesis(state, 0);
+	}
+}
 
-	state.photosynthesisRate = rate;
+function tickPhotosynthesis(state, time)
+{
+	const dt = clamp((time - state.lastTime) / 1000, 0, 0.1);
+	state.lastTime = time;
+	// Follow the most recent target, even when a drag reverses direction.
+	const difference = state.targetRate - state.photosynthesisRate;
+	state.photosynthesisRate += Math.abs(difference) < 0.001
+		? difference : difference * (1 - Math.exp(-dt / 0.55));
+	drawPhotosynthesis(state, dt);
+	state.rafId = requestAnimationFrame(nextTime => tickPhotosynthesis(state, nextTime));
+}
 
+function drawPhotosynthesis(state, dt)
+{
+	const rate = state.photosynthesisRate;
 	if (state.photosynthesisIndicator)
 	{
 		state.photosynthesisIndicator.y = PHOTOSYNTHESIS_INDICATOR_BOTTOM
 			- rate * (PHOTOSYNTHESIS_INDICATOR_BOTTOM - PHOTOSYNTHESIS_INDICATOR_TOP);
 	}
 
-	updateOxygenAnimation(state, rate);
+	const oxygen = state.oxygen;
+	if (!oxygen)
+		return;
+	oxygen.animationSpeed = 0;
+
+	// The original sequence emits successive groups of molecules at frames
+	// 1, 31 and 61. Use only the sparse part of the sequence at low rates.
+	if (rate <= 0)
+	{
+		state.oxygenFrame = 0;
+		oxygen.animationFrame = 0;
+		return;
+	}
+	const end = rate <= 0.2 ? 30 : rate <= 0.4 ? 60 : 240;
+	const start = end === 240 ? 120 : 1;
+	const fps = 4 + 88 * Math.pow(rate, 1.45);
+	state.oxygenFrame += dt * fps;
+	if (state.oxygenFrame >= end + 1)
+		state.oxygenFrame = start + (state.oxygenFrame - start) % (end - start + 1);
+	oxygen.animationFrame = Math.floor(state.oxygenFrame);
 }
 
 function scoreFromPoints(value, points)
@@ -691,121 +738,6 @@ function scoreFromPoints(value, points)
 	}
 
 	return points[points.length - 1][1];
-}
-
-function updateOxygenAnimation(state, rate)
-{
-	const oxygen = state.oxygen;
-
-	if (!oxygen)
-		return;
-
-	oxygen.animationSpeed = 0;
-
-	if (state.o2IntroActive)
-	{
-		startOxygenPlayback(state, 0, 120, 72, false, () =>
-		{
-			state.o2IntroActive = false;
-			updateOxygenAnimation(state, state.photosynthesisRate);
-		});
-		return;
-	}
-
-	if (rate < 0.35)
-	{
-		startOxygenPlayback(state, 120, 180, 4, true);
-		return;
-	}
-
-	if (rate < 0.7)
-	{
-		startOxygenPlayback(state, 120, 180, 10, true);
-		return;
-	}
-
-	startOxygenPlayback(state, 120, 240, 44, true);
-}
-
-function startOxygenPlayback(state, startFrame, endFrame, fps, isLooping, onComplete = null)
-{
-	const oxygen = state.oxygen;
-
-	if (!oxygen)
-		return;
-
-	if (!state.o2Loop)
-	{
-		state.o2Loop = {
-			startFrame,
-			endFrame,
-			fps,
-			isLooping,
-			onComplete,
-			frame: startFrame,
-			lastTime: performance.now(),
-			rafId: 0
-		};
-		oxygen.animationFrame = startFrame;
-		state.o2Loop.rafId = requestAnimationFrame(time => tickOxygenLoop(state, time));
-		return;
-	}
-
-	const rangeChanged = state.o2Loop.startFrame !== startFrame
-		|| state.o2Loop.endFrame !== endFrame
-		|| state.o2Loop.isLooping !== isLooping;
-
-	state.o2Loop.startFrame = startFrame;
-	state.o2Loop.endFrame = endFrame;
-	state.o2Loop.fps = fps;
-	state.o2Loop.isLooping = isLooping;
-	state.o2Loop.onComplete = onComplete;
-
-	if (rangeChanged || state.o2Loop.frame < startFrame || state.o2Loop.frame > endFrame)
-	{
-		state.o2Loop.frame = startFrame;
-		oxygen.animationFrame = startFrame;
-	}
-}
-
-function tickOxygenLoop(state, time)
-{
-	const loop = state.o2Loop;
-	const oxygen = state.oxygen;
-
-	if (!loop || !oxygen)
-		return;
-
-	const delta = Math.min(0.1, (time - loop.lastTime) / 1000);
-	const frameCount = loop.endFrame - loop.startFrame + 1;
-
-	loop.lastTime = time;
-	loop.frame += delta * loop.fps;
-
-	if (loop.isLooping)
-	{
-		while (loop.frame > loop.endFrame)
-			loop.frame -= frameCount;
-
-		oxygen.animationFrame = Math.round(loop.frame);
-		loop.rafId = requestAnimationFrame(nextTime => tickOxygenLoop(state, nextTime));
-		return;
-	}
-
-	if (loop.frame >= loop.endFrame)
-	{
-		oxygen.animationFrame = loop.endFrame;
-		const onComplete = loop.onComplete;
-		state.o2Loop = null;
-
-		if (onComplete)
-			onComplete();
-
-		return;
-	}
-
-	oxygen.animationFrame = Math.round(loop.frame);
-	loop.rafId = requestAnimationFrame(nextTime => tickOxygenLoop(state, nextTime));
 }
 
 function updateTemperatureAnimation(state)
